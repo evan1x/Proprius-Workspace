@@ -104,9 +104,15 @@ function clip(text: string, cap: number): string {
   return `${body.slice(0, cap)}…`;
 }
 
+function preview(text: string): string {
+  const line = text.trim().replace(/\s+/g, " ");
+  if (line.length <= 80) return line;
+  return `${line.slice(0, 80)}…`;
+}
+
 /**
- * Insert every message from a referenced chat as its own turn.
- * A pasted transcript makes small models stop after the first message.
+ * Quote every message from a referenced chat as its own user turn.
+ * Assistant turns make the model think it already wrote that chat and then deny access.
  * The stored user message stays unchanged; only the copy sent to the model grows.
  */
 export function expandCrossChatHistory(
@@ -131,12 +137,12 @@ export function expandCrossChatHistory(
     const token = mention.id
       ? `@[${mention.title}]{${mention.id}}`
       : `@[${mention.title}]`;
-    readable = readable.split(token).join(`the saved chat "${mention.title}"`);
+    readable = readable.split(token).join(`"${mention.title}"`);
   }
 
   const missingNote =
     missing.length > 0
-      ? `These referenced titles were not found: ${missing.join(", ")}.`
+      ? `No transcript was included for: ${missing.join(", ")}.`
       : "";
 
   if (found.length === 0) {
@@ -163,46 +169,39 @@ export function expandCrossChatHistory(
 
   for (const conversation of found) {
     const messages = visibleMessages(conversation);
+    const last = messages[messages.length - 1];
     summaries.push(
-      `"${conversation.title}" has ${messages.length} message${messages.length === 1 ? "" : "s"}`,
+      last
+        ? `"${conversation.title}" (${messages.length} messages, already included; the last begins "${preview(last.content)}")`
+        : `"${conversation.title}" (no messages)`,
     );
 
     if (messages.length === 0) {
       injected.push({
         id: `xref-${conversation.id}-empty`,
         role: "user",
-        content: `Saved chat "${conversation.title}" has no messages.`,
+        content: `Transcript "${conversation.title}" has no messages.`,
         createdAt: conversation.updatedAt,
       });
       continue;
     }
 
     messages.forEach((message, index) => {
-      const roleLabel = message.role === "assistant" ? "Assistant" : "User";
+      const speaker = message.role === "assistant" ? "the assistant" : "the user";
       injected.push({
         id: `xref-${message.id}`,
-        role: message.role === "assistant" ? "assistant" : "user",
-        content: `Saved chat "${conversation.title}", message ${index + 1} of ${messages.length} (${roleLabel}):\n${clip(message.content, share)}`,
+        role: "user",
+        content: `Transcript "${conversation.title}", message ${index + 1} of ${messages.length}, written by ${speaker}:\n${clip(message.content, share)}`,
         createdAt: message.createdAt,
       });
     });
   }
 
-  if (injected[injected.length - 1]?.role === "user") {
-    injected.push({
-      id: "xref-ack",
-      role: "assistant",
-      content: "I have every message in that saved chat, including the ones after the first.",
-      createdAt: Date.now(),
-    });
-  }
-
   const requestBody = readable.trim();
-  const onlyReference =
-    requestBody.length === 0 || /^the saved chat "[^"]+"$/.test(requestBody);
+  const onlyReference = requestBody.length === 0 || /^"[^"]+"$/.test(requestBody);
   const request = onlyReference
-    ? `Those messages are the entire saved chat, in order. Respond using all of it (${summaries.join("; ")}). Include what was said after the first message.`
-    : `Those messages are the entire saved chat, in order (${summaries.join("; ")}). Use every message, including the ones after the first, to answer:\n${requestBody}`;
+    ? `The transcript above is already included (${summaries.join("; ")}). Summarize every message, including the later ones. Do not say the transcript is missing.`
+    : `The transcript above is already included (${summaries.join("; ")}). Answer from every message, including the later ones. Do not say the transcript is missing.\n\n${requestBody}`;
 
   return [
     ...history.slice(0, -1),
