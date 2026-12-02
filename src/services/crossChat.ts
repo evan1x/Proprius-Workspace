@@ -120,35 +120,56 @@ function formatConversation(conversation: Conversation, budget: number): string 
 }
 
 /**
- * System note that gives an enabled model the other chats the user named.
+ * Rewrite a user prompt so an enabled model receives the referenced chats.
+ * The stored message stays unchanged; only the copy sent to the model is expanded.
  */
-export function buildCrossChatContext(
-  mentions: ChatMention[],
+export function expandCrossChatPrompt(
+  prompt: string,
   conversations: Conversation[],
   currentId: string,
-): string | null {
-  if (mentions.length === 0) return null;
+): string {
+  const mentions = extractChatMentions(prompt);
+  if (mentions.length === 0) return prompt;
+
   const { found, missing } = resolveReferencedConversations(
     mentions,
     conversations,
     currentId,
   );
-  if (found.length === 0 && missing.length === 0) return null;
+
+  let readable = prompt;
+  for (const mention of mentions) {
+    const token = mention.id
+      ? `@[${mention.title}]{${mention.id}}`
+      : `@[${mention.title}]`;
+    readable = readable.split(token).join(`the saved chat "${mention.title}"`);
+  }
 
   const share = Math.max(
     800,
     Math.floor(TOTAL_CHAR_BUDGET / Math.max(found.length, 1)),
   );
-  const blocks = found.map((conversation) => formatConversation(conversation, share));
-  const missingLine =
+  const transcripts = found.map(
+    (conversation) =>
+      `Saved chat "${conversation.title}" (this is the chat the user referenced):\n${formatConversation(conversation, share)}`,
+  );
+  const missingNote =
     missing.length > 0
-      ? `No saved chat matched: ${missing.map((title) => `@[${title}]`).join(", ")}.`
+      ? `These referenced titles were not found: ${missing.join(", ")}.`
       : "";
+  const request = readable.trim()
+    ? `User request: ${readable.trim()}`
+    : "User request: Use the saved chat above.";
+
+  if (found.length === 0) {
+    return [missingNote, request].filter(Boolean).join("\n\n");
+  }
 
   return [
-    "The user referenced other chats with @[title]. Use only the transcripts below for those chats. If a title did not match a saved chat, say you could not find it.",
-    missingLine,
-    ...blocks,
+    "The user referenced saved chats. The transcripts below are those chats. Answer from the transcripts. Do not say a chat is missing when its transcript is included.",
+    ...transcripts,
+    missingNote,
+    request,
   ]
     .filter(Boolean)
     .join("\n\n");

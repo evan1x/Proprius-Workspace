@@ -54,8 +54,7 @@ import {
   type GeneratedFile,
 } from "./services/generatedFiles";
 import {
-  buildCrossChatContext,
-  extractChatMentions,
+  expandCrossChatPrompt,
   isCrossChatEnabled,
   loadCrossChatModels,
   setCrossChatEnabled,
@@ -746,18 +745,25 @@ function App() {
 
     const activeModel = modelRef.current;
     const latestUser = history[history.length - 1];
-    const crossChatContext =
+    const modelHistory =
       latestUser?.role === "user" && isCrossChatEnabled(activeModel, crossChatModels)
-        ? buildCrossChatContext(
-            extractChatMentions(latestUser.content),
-            conversationsRef.current,
-            conversationId,
+        ? history.map((message, index) =>
+            index === history.length - 1
+              ? {
+                  ...message,
+                  content: expandCrossChatPrompt(
+                    message.content,
+                    conversationsRef.current,
+                    conversationId,
+                  ),
+                }
+              : message,
           )
-        : null;
+        : history;
 
     try {
       const reply = await generateResponse(
-        history,
+        modelHistory,
         activeModel,
         modelParametersRef.current,
         (content) => {
@@ -776,7 +782,6 @@ function App() {
             ),
           );
         },
-        crossChatContext ?? undefined,
       );
       const finishedMessage: ChatMessage = {
         ...assistantMessage,
