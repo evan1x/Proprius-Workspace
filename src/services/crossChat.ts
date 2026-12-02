@@ -1,8 +1,8 @@
-import type { Conversation } from "../types/chat";
+import type { ChatMessage, Conversation } from "../types/chat";
 
 const STORAGE_KEY = "proprius.crossChatModels";
-const TOTAL_CHAR_BUDGET = 8000;
-const MESSAGE_CHAR_CAP = 1200;
+const TOTAL_CHAR_BUDGET = 12000;
+const MIN_MESSAGE_CHARS = 500;
 
 export function loadCrossChatModels(): string[] {
   try {
@@ -92,44 +92,33 @@ export function resolveReferencedConversations(
   return { found, missing };
 }
 
-function formatConversation(conversation: Conversation, budget: number): string {
-  const lines: string[] = [];
-  let used = 0;
-  const messages = conversation.messages.filter(
+function visibleMessages(conversation: Conversation): ChatMessage[] {
+  return conversation.messages.filter(
     (message) => message.role !== "system" && message.content.trim().length > 0,
   );
+}
 
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const message = messages[index];
-    const role = message.role === "assistant" ? "Assistant" : "User";
-    let body = message.content.trim();
-    if (body.length > MESSAGE_CHAR_CAP) {
-      body = `${body.slice(0, MESSAGE_CHAR_CAP)}…`;
-    }
-    const line = `${role}: ${body}`;
-    if (used + line.length > budget && lines.length > 0) break;
-    lines.push(line);
-    used += line.length + 1;
-  }
-
-  lines.reverse();
-  if (lines.length === 0) {
-    return `# ${conversation.title}\n(No messages.)`;
-  }
-  return [`# ${conversation.title}`, ...lines].join("\n");
+function clip(text: string, cap: number): string {
+  const body = text.trim();
+  if (body.length <= cap) return body;
+  return `${body.slice(0, cap)}…`;
 }
 
 /**
- * Rewrite a user prompt so an enabled model receives the referenced chats.
- * The stored message stays unchanged; only the copy sent to the model is expanded.
+ * Insert every message from a referenced chat as its own turn.
+ * A pasted transcript makes small models stop after the first message.
+ * The stored user message stays unchanged; only the copy sent to the model grows.
  */
-export function expandCrossChatPrompt(
-  prompt: string,
+export function expandCrossChatHistory(
+  history: ChatMessage[],
   conversations: Conversation[],
   currentId: string,
-): string {
-  const mentions = extractChatMentions(prompt);
-  if (mentions.length === 0) return prompt;
+): ChatMessage[] {
+  const latest = history[history.length - 1];
+  if (!latest || latest.role !== "user") return history;
+
+  const mentions = extractChatMentions(latest.content);
+  if (mentions.length === 0) return history;
 
   const { found, missing } = resolveReferencedConversations(
     mentions,
@@ -137,7 +126,7 @@ export function expandCrossChatPrompt(
     currentId,
   );
 
-  let readable = prompt;
+  let readable = latest.content;
   for (const mention of mentions) {
     const token = mention.id
       ? `@[${mention.title}]{${mention.id}}`
@@ -145,32 +134,82 @@ export function expandCrossChatPrompt(
     readable = readable.split(token).join(`the saved chat "${mention.title}"`);
   }
 
-  const share = Math.max(
-    800,
-    Math.floor(TOTAL_CHAR_BUDGET / Math.max(found.length, 1)),
-  );
-  const transcripts = found.map(
-    (conversation) =>
-      `Saved chat "${conversation.title}" (this is the chat the user referenced):\n${formatConversation(conversation, share)}`,
-  );
   const missingNote =
     missing.length > 0
       ? `These referenced titles were not found: ${missing.join(", ")}.`
       : "";
-  const request = readable.trim()
-    ? `User request: ${readable.trim()}`
-    : "User request: Use the saved chat above.";
 
   if (found.length === 0) {
-    return [missingNote, request].filter(Boolean).join("\n\n");
+    return [
+      ...history.slice(0, -1),
+      {
+        ...latest,
+        content: [missingNote, readable.trim()].filter(Boolean).join("\n\n"),
+      },
+    ];
   }
 
+  const messageCount = found.reduce(
+    (sum, conversation) => sum + visibleMessages(conversation).length,
+    0,
+  );
+  const share = Math.max(
+    MIN_MESSAGE_CHARS,
+    Math.floor(TOTAL_CHAR_BUDGET / Math.max(messageCount, 1)),
+  );
+
+  const injected: ChatMessage[] = [];
+  const summaries: string[] = [];
+
+  for (const conversation of found) {
+    const messages = visibleMessages(conversation);
+    summaries.push(
+      `"${conversation.title}" has ${messages.length} message${messages.length === 1 ? "" : "s"}`,
+    );
+
+    if (messages.length === 0) {
+      injected.push({
+        id: `xref-${conversation.id}-empty`,
+        role: "user",
+        content: `Saved chat "${conversation.title}" has no messages.`,
+        createdAt: conversation.updatedAt,
+      });
+      continue;
+    }
+
+    messages.forEach((message, index) => {
+      const roleLabel = message.role === "assistant" ? "Assistant" : "User";
+      injected.push({
+        id: `xref-${message.id}`,
+        role: message.role === "assistant" ? "assistant" : "user",
+        content: `Saved chat "${conversation.title}", message ${index + 1} of ${messages.length} (${roleLabel}):\n${clip(message.content, share)}`,
+        createdAt: message.createdAt,
+      });
+    });
+  }
+
+  if (injected[injected.length - 1]?.role === "user") {
+    injected.push({
+      id: "xref-ack",
+      role: "assistant",
+      content: "I have every message in that saved chat, including the ones after the first.",
+      createdAt: Date.now(),
+    });
+  }
+
+  const requestBody = readable.trim();
+  const onlyReference =
+    requestBody.length === 0 || /^the saved chat "[^"]+"$/.test(requestBody);
+  const request = onlyReference
+    ? `Those messages are the entire saved chat, in order. Respond using all of it (${summaries.join("; ")}). Include what was said after the first message.`
+    : `Those messages are the entire saved chat, in order (${summaries.join("; ")}). Use every message, including the ones after the first, to answer:\n${requestBody}`;
+
   return [
-    "The user referenced saved chats. The transcripts below are those chats. Answer from the transcripts. Do not say a chat is missing when its transcript is included.",
-    ...transcripts,
-    missingNote,
-    request,
-  ]
-    .filter(Boolean)
-    .join("\n\n");
+    ...history.slice(0, -1),
+    ...injected,
+    {
+      ...latest,
+      content: [request, missingNote].filter(Boolean).join("\n\n"),
+    },
+  ];
 }

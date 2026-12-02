@@ -54,7 +54,7 @@ import {
   type GeneratedFile,
 } from "./services/generatedFiles";
 import {
-  expandCrossChatPrompt,
+  expandCrossChatHistory,
   isCrossChatEnabled,
   loadCrossChatModels,
   setCrossChatEnabled,
@@ -747,17 +747,10 @@ function App() {
     const latestUser = history[history.length - 1];
     const modelHistory =
       latestUser?.role === "user" && isCrossChatEnabled(activeModel, crossChatModels)
-        ? history.map((message, index) =>
-            index === history.length - 1
-              ? {
-                  ...message,
-                  content: expandCrossChatPrompt(
-                    message.content,
-                    conversationsRef.current,
-                    conversationId,
-                  ),
-                }
-              : message,
+        ? expandCrossChatHistory(
+            history,
+            conversationsRef.current,
+            conversationId,
           )
         : history;
 
