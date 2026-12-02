@@ -9,6 +9,8 @@ interface ChatWindowProps {
   /** Scroll this message into view instead of the latest reply. */
   focusMessageId?: string | null;
   focusNonce?: number;
+  onOpenChat?: (conversationId: string) => void;
+  canOpenChat?: (conversationId: string) => boolean;
 }
 
 export function ChatWindow({
@@ -17,6 +19,8 @@ export function ChatWindow({
   streamingMessageId = null,
   focusMessageId = null,
   focusNonce = 0,
+  onOpenChat,
+  canOpenChat,
 }: ChatWindowProps) {
   const endRef = useRef<HTMLDivElement | null>(null);
   const scrolledFocusRef = useRef<string | null>(null);
@@ -65,6 +69,8 @@ export function ChatWindow({
               <MessageBubble
                 message={message}
                 streaming={message.id === streamingMessageId}
+                onOpenChat={onOpenChat}
+                canOpenChat={canOpenChat}
               />
             </div>
           );

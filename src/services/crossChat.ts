@@ -38,17 +38,46 @@ export interface ChatMention {
   id?: string;
 }
 
+const CHAT_MENTION = /@\[([^\]\n]+)\](?:\{([0-9a-fA-F-]{36})\})?/g;
+
+export type ChatTextPart =
+  | { kind: "text"; text: string }
+  | { kind: "mention"; title: string; id?: string };
+
+/** Split message text into plain text and `@[title]{id}` mentions. */
+export function splitChatMentions(text: string): ChatTextPart[] {
+  const parts: ChatTextPart[] = [];
+  const pattern = new RegExp(CHAT_MENTION.source, "g");
+  let last = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = pattern.exec(text)) !== null) {
+    if (match.index > last) {
+      parts.push({ kind: "text", text: text.slice(last, match.index) });
+    }
+    const title = match[1].trim();
+    if (!title) {
+      parts.push({ kind: "text", text: match[0] });
+    } else {
+      parts.push({ kind: "mention", title, id: match[2] });
+    }
+    last = pattern.lastIndex;
+  }
+
+  if (last < text.length) {
+    parts.push({ kind: "text", text: text.slice(last) });
+  }
+  if (parts.length === 0) {
+    parts.push({ kind: "text", text });
+  }
+  return parts;
+}
+
 /** Mentions written as `@[chat title]` or `@[chat title]{id}`. */
 export function extractChatMentions(prompt: string): ChatMention[] {
-  const mentions: ChatMention[] = [];
-  const pattern = /@\[([^\]\n]+)\](?:\{([0-9a-fA-F-]{36})\})?/g;
-  let match: RegExpExecArray | null;
-  while ((match = pattern.exec(prompt)) !== null) {
-    const title = match[1].trim();
-    if (!title) continue;
-    mentions.push({ title, id: match[2] });
-  }
-  return mentions;
+  return splitChatMentions(prompt).flatMap((part) =>
+    part.kind === "mention" ? [{ title: part.title, id: part.id }] : [],
+  );
 }
 
 export function resolveReferencedConversations(

@@ -1145,6 +1145,10 @@ function App() {
             streamingMessageId={streamingMessageId}
             focusMessageId={focusMessage?.id ?? null}
             focusNonce={focusMessage?.nonce ?? 0}
+            onOpenChat={handleSelect}
+            canOpenChat={(id) =>
+              conversations.some((conversation) => conversation.id === id)
+            }
           />
         )}
 

@@ -3,6 +3,7 @@ import ReactMarkdown from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import remarkGfm from "remark-gfm";
 import { formatAttachmentSize } from "../services/attachments";
+import { splitChatMentions } from "../services/crossChat";
 import type { ChatMessage } from "../types/chat";
 import { CodeBlock } from "./CodeBlock";
 
@@ -10,6 +11,9 @@ interface MessageBubbleProps {
   message: ChatMessage;
   /** True while this assistant reply is still being streamed. */
   streaming?: boolean;
+  /** Open the chat named by a referenced-chat chip. */
+  onOpenChat?: (conversationId: string) => void;
+  canOpenChat?: (conversationId: string) => boolean;
 }
 
 const markdownComponents: Components = {
@@ -44,9 +48,53 @@ const markdownComponents: Components = {
   },
 };
 
+function MessageText({
+  content,
+  onOpenChat,
+  canOpenChat,
+}: {
+  content: string;
+  onOpenChat?: (conversationId: string) => void;
+  canOpenChat?: (conversationId: string) => boolean;
+}) {
+  return (
+    <>
+      {splitChatMentions(content).map((part, index) => {
+        if (part.kind === "text") {
+          return <span key={index}>{part.text}</span>;
+        }
+
+        const openable = Boolean(
+          part.id && onOpenChat && (canOpenChat?.(part.id) ?? true),
+        );
+        if (!openable || !part.id) {
+          return (
+            <span key={index} className="font-medium">
+              {part.title}
+            </span>
+          );
+        }
+
+        return (
+          <button
+            key={index}
+            type="button"
+            className="mx-0.5 inline cursor-pointer rounded-md bg-ink px-1.5 py-0.5 align-baseline text-[0.92em] font-medium text-paper hover:opacity-80"
+            onClick={() => onOpenChat?.(part.id!)}
+          >
+            {part.title}
+          </button>
+        );
+      })}
+    </>
+  );
+}
+
 export function MessageBubble({
   message,
   streaming = false,
+  onOpenChat,
+  canOpenChat,
 }: MessageBubbleProps) {
   const isUser = message.role === "user";
   const attachments = message.attachments ?? [];
@@ -101,7 +149,11 @@ export function MessageBubble({
         {isUser ? (
           message.content.trim() ? (
             <p className="whitespace-pre-wrap break-words text-[17px] leading-relaxed">
-              {message.content}
+              <MessageText
+                content={message.content}
+                onOpenChat={onOpenChat}
+                canOpenChat={canOpenChat}
+              />
             </p>
           ) : null
         ) : streaming && !message.content ? (
