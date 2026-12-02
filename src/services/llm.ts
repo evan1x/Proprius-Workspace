@@ -728,13 +728,16 @@ export async function generateResponse(
   model: string = DEFAULT_MODEL,
   parameters?: ModelParameters,
   onDelta?: (content: string) => void,
+  extraSystem?: string,
 ): Promise<string> {
   const chatMessages = toOllamaMessages(messages);
-  const systemPrompt = parameters?.systemPrompt?.trim();
-  if (systemPrompt) {
+  const systemParts = [parameters?.systemPrompt?.trim(), extraSystem?.trim()].filter(
+    (part): part is string => Boolean(part),
+  );
+  if (systemParts.length > 0) {
     chatMessages.unshift({
       role: "system",
-      content: systemPrompt,
+      content: systemParts.join("\n\n"),
     });
   }
 

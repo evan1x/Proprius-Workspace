@@ -19,6 +19,10 @@ interface ChatInputProps {
   disabled?: boolean;
   /** User messages in this chat, newest first. Up arrow walks backward through them. */
   previousPrompts?: string[];
+  /** When true, @ opens other chats and @[title] is sent to the model. */
+  crossChatEnabled?: boolean;
+  chats?: Array<{ id: string; title: string }>;
+  activeChatId?: string | null;
   onSend: (prompt: string, attachments: ChatAttachment[]) => void;
 }
 
@@ -28,17 +32,84 @@ export interface ChatInputHandle {
 }
 
 export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
-  function ChatInput({ disabled = false, previousPrompts = [], onSend }, ref) {
+  function ChatInput(
+    {
+      disabled = false,
+      previousPrompts = [],
+      crossChatEnabled = false,
+      chats = [],
+      activeChatId = null,
+      onSend,
+    },
+    ref,
+  ) {
     const [value, setValue] = useState("");
     const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
     const [attachError, setAttachError] = useState<string | null>(null);
     const [readingFiles, setReadingFiles] = useState(false);
+    const [mentionIndex, setMentionIndex] = useState(0);
+    const [mentionQuery, setMentionQuery] = useState<string | null>(null);
     const fileInputRef = useRef<HTMLInputElement | null>(null);
     const textareaRef = useRef<HTMLTextAreaElement | null>(null);
     const historyIndexRef = useRef<number | null>(null);
     const previousPromptsRef = useRef(previousPrompts);
     previousPromptsRef.current = previousPrompts;
     const historyKey = previousPrompts.join("\u0000");
+
+    const mentionSuggestions =
+      mentionQuery === null || !crossChatEnabled
+        ? []
+        : chats
+            .filter((chat) => chat.id !== activeChatId)
+            .filter((chat) =>
+              chat.title.toLowerCase().includes(mentionQuery.trim().toLowerCase()),
+            )
+            .slice(0, 8);
+
+    function readMention(
+      text: string,
+      cursor: number,
+    ): { start: number; query: string } | null {
+      const before = text.slice(0, cursor);
+      const match = /(^|\s)@([^\n@\[]*)$/.exec(before);
+      if (!match) return null;
+      return {
+        start: before.length - match[2].length - 1,
+        query: match[2],
+      };
+    }
+
+    function syncMention(text: string, cursor: number) {
+      if (!crossChatEnabled) {
+        setMentionQuery(null);
+        return;
+      }
+      const found = readMention(text, cursor);
+      const nextQuery = found ? found.query : null;
+      setMentionQuery((current) => {
+        if (current !== nextQuery) setMentionIndex(0);
+        return nextQuery;
+      });
+    }
+
+    function insertMention(chat: { title: string; id: string }) {
+      const node = textareaRef.current;
+      const cursor = node?.selectionStart ?? value.length;
+      const found = readMention(value, cursor);
+      if (!found) return;
+      const token = `@[${chat.title}]{${chat.id}} `;
+      const next = `${value.slice(0, found.start)}${token}${value.slice(cursor)}`;
+      const caret = found.start + token.length;
+      setValue(next);
+      setMentionQuery(null);
+      historyIndexRef.current = null;
+      requestAnimationFrame(() => {
+        const field = textareaRef.current;
+        if (!field) return;
+        field.focus();
+        field.setSelectionRange(caret, caret);
+      });
+    }
 
     useEffect(() => {
       historyIndexRef.current = null;
@@ -136,6 +207,32 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
     }
 
     function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+      if (mentionSuggestions.length > 0) {
+        if (event.key === "ArrowDown") {
+          event.preventDefault();
+          setMentionIndex((current) => (current + 1) % mentionSuggestions.length);
+          return;
+        }
+        if (event.key === "ArrowUp") {
+          event.preventDefault();
+          setMentionIndex((current) =>
+            current === 0 ? mentionSuggestions.length - 1 : current - 1,
+          );
+          return;
+        }
+        if (event.key === "Enter" || event.key === "Tab") {
+          event.preventDefault();
+          const pick = mentionSuggestions[mentionIndex] ?? mentionSuggestions[0];
+          if (pick) insertMention(pick);
+          return;
+        }
+        if (event.key === "Escape") {
+          event.preventDefault();
+          setMentionQuery(null);
+          return;
+        }
+      }
+
       const plainArrow =
         !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey;
       const prompts = previousPromptsRef.current;
@@ -221,7 +318,30 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
             </div>
           )}
 
-          <div className="flex w-full items-stretch overflow-hidden rounded-2xl border border-line bg-surface shadow-[0_10px_24px_rgb(0_0_0/0.18)]">
+          <div className="relative">
+            {mentionSuggestions.length > 0 && (
+              <ul className="absolute bottom-full left-0 z-20 mb-2 max-h-56 w-full max-w-sm overflow-y-auto rounded-xl border border-line bg-panel py-1 shadow-[0_12px_28px_rgb(0_0_0/0.22)]">
+                {mentionSuggestions.map((chat, index) => (
+                  <li key={chat.id}>
+                    <button
+                      type="button"
+                      onMouseDown={(event) => {
+                        event.preventDefault();
+                        insertMention(chat);
+                      }}
+                      className={`flex w-full items-center px-3 py-2 text-left text-sm ${
+                        index === mentionIndex
+                          ? "bg-hover text-ink"
+                          : "text-ink hover:bg-hover"
+                      }`}
+                    >
+                      <span className="truncate">{chat.title}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div className="flex w-full items-stretch overflow-hidden rounded-2xl border border-line bg-surface shadow-[0_10px_24px_rgb(0_0_0/0.18)]">
             <label className="sr-only" htmlFor="prompt-input">
               Prompt
             </label>
@@ -234,17 +354,24 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
               onChange={(event) => {
                 const next = event.target.value;
                 setValue(next);
+                syncMention(next, event.target.selectionStart ?? next.length);
                 const index = historyIndexRef.current;
                 const prompts = previousPromptsRef.current;
                 if (index !== null && next !== prompts[index]) {
                   historyIndexRef.current = null;
                 }
               }}
+              onSelect={(event) => {
+                const node = event.currentTarget;
+                syncMention(node.value, node.selectionStart ?? node.value.length);
+              }}
               onKeyDown={handleKeyDown}
               placeholder={
                 attachments.length > 0
                   ? "Add a prompt for the attached file(s)… (Enter to send)"
-                  : "Write a prompt or drop files… (Enter to send)"
+                  : crossChatEnabled
+                    ? "Write a prompt, or type @ to reference another chat…"
+                    : "Write a prompt or drop files… (Enter to send)"
               }
               className="min-h-[4.25rem] flex-1 resize-none border-0 bg-transparent px-4 py-3 text-[17px] text-ink outline-none placeholder:text-ink-muted focus-visible:outline-none disabled:opacity-50"
             />
@@ -282,6 +409,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
             >
               {readingFiles ? "…" : "Send"}
             </button>
+            </div>
           </div>
         </div>
       </form>

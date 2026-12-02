@@ -46,6 +46,8 @@ interface ModelParametersPanelProps {
   open: boolean;
   overlay?: boolean;
   model: string;
+  crossChatEnabled?: boolean;
+  onCrossChatEnabledChange?: (enabled: boolean) => void;
   value: ModelParameters;
   disabled?: boolean;
   onChange: (next: ModelParameters) => void;
@@ -196,6 +198,8 @@ export function ModelParametersPanel({
   open,
   overlay = false,
   model,
+  crossChatEnabled = false,
+  onCrossChatEnabledChange,
   value,
   disabled = false,
   onChange,
@@ -455,6 +459,40 @@ export function ModelParametersPanel({
             placeholder="You are a helpful assistant…"
             className="w-full resize-y border border-line bg-paper px-3 py-2 text-sm text-ink outline-none placeholder:text-ink-muted focus:bg-hover disabled:opacity-50"
           />
+        </ParameterField>
+
+        <ParameterField
+          label="Cross-chat references"
+          hint="When on, this model can read other chats you name with @[title]. Type @ in the composer to pick one."
+        >
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              disabled={disabled || !model || !onCrossChatEnabledChange}
+              aria-pressed={!crossChatEnabled}
+              onClick={() => onCrossChatEnabledChange?.(false)}
+              className={`border px-3 py-2 text-sm font-medium transition disabled:opacity-50 ${
+                crossChatEnabled
+                  ? "border-line bg-paper text-ink hover:bg-hover"
+                  : "border-ink bg-ink text-paper"
+              }`}
+            >
+              Off
+            </button>
+            <button
+              type="button"
+              disabled={disabled || !model || !onCrossChatEnabledChange}
+              aria-pressed={crossChatEnabled}
+              onClick={() => onCrossChatEnabledChange?.(true)}
+              className={`border px-3 py-2 text-sm font-medium transition disabled:opacity-50 ${
+                crossChatEnabled
+                  ? "border-ink bg-ink text-paper"
+                  : "border-line bg-paper text-ink hover:bg-hover"
+              }`}
+            >
+              On
+            </button>
+          </div>
         </ParameterField>
 
         <SectionHeader

@@ -54,6 +54,13 @@ import {
   type GeneratedFile,
 } from "./services/generatedFiles";
 import {
+  buildCrossChatContext,
+  extractChatMentions,
+  isCrossChatEnabled,
+  loadCrossChatModels,
+  setCrossChatEnabled,
+} from "./services/crossChat";
+import {
   DEFAULT_MODEL,
   checkOllamaStatus,
   generateResponse,
@@ -148,6 +155,7 @@ function App() {
   const [modelParameters, setModelParameters] = useState<ModelParameters>(
     loadModelParameters,
   );
+  const [crossChatModels, setCrossChatModels] = useState(loadCrossChatModels);
   const [installedModels, setInstalledModels] = useState<InstalledModel[]>([]);
   const [externalPullRequest, setExternalPullRequest] =
     useState<ExternalPullRequest | null>(null);
@@ -737,6 +745,15 @@ function App() {
     );
 
     const activeModel = modelRef.current;
+    const latestUser = history[history.length - 1];
+    const crossChatContext =
+      latestUser?.role === "user" && isCrossChatEnabled(activeModel, crossChatModels)
+        ? buildCrossChatContext(
+            extractChatMentions(latestUser.content),
+            conversationsRef.current,
+            conversationId,
+          )
+        : null;
 
     try {
       const reply = await generateResponse(
@@ -759,6 +776,7 @@ function App() {
             ),
           );
         },
+        crossChatContext ?? undefined,
       );
       const finishedMessage: ChatMessage = {
         ...assistantMessage,
@@ -1151,6 +1169,12 @@ function App() {
               )
               .map((message) => message.content)
               .reverse()}
+            crossChatEnabled={isCrossChatEnabled(model, crossChatModels)}
+            chats={conversations.map((conversation) => ({
+              id: conversation.id,
+              title: conversation.title,
+            }))}
+            activeChatId={activeId}
             onSend={handleSend}
           />
         )}
@@ -1193,6 +1217,10 @@ function App() {
         open={parametersOpen}
         overlay={overlayPanels}
         model={model}
+        crossChatEnabled={isCrossChatEnabled(model, crossChatModels)}
+        onCrossChatEnabledChange={(enabled) => {
+          setCrossChatModels(setCrossChatEnabled(model, enabled));
+        }}
         value={modelParameters}
         disabled={isGenerating || isLoading}
         onChange={(next) => {
