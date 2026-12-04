@@ -804,6 +804,17 @@ export function Sidebar({
                   role="menuitem"
                   onClick={(event) => {
                     event.stopPropagation();
+                    beginRename("chat", conversation.id, conversation.title);
+                  }}
+                  className="w-full px-3 py-2 text-left text-xs font-medium tracking-wide text-ink transition hover:bg-hover"
+                >
+                  Rename
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={(event) => {
+                    event.stopPropagation();
                     setMenuOpen({ type: "move", id: conversation.id });
                   }}
                   className="w-full px-3 py-2 text-left text-xs font-medium tracking-wide text-ink transition hover:bg-hover"
